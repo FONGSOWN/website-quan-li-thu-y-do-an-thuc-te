@@ -309,4 +309,18 @@ document.addEventListener('DOMContentLoaded', () => {
     startTimer();
   }
 
+  /* ── SCROLL TO TOP BUTTON ───────────────────────────────── */
+  const scrollTopBtn = document.getElementById('scrollTopBtn');
+  if (scrollTopBtn) {
+    // Hiện nút khi cuộn xuống > 300px
+    window.addEventListener('scroll', () => {
+      scrollTopBtn.classList.toggle('visible', window.scrollY > 300);
+    }, { passive: true });
+
+    // Cuộn lên đầu khi click
+    scrollTopBtn.addEventListener('click', () => {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  }
+
 });
