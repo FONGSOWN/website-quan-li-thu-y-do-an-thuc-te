@@ -216,7 +216,6 @@ def create_app(test_config=None):
                     doc["degree"]
                 ))
             else:
-                # Cập nhật thông tin chuyên môn, học vị và ảnh đại diện nếu chưa có
                 database.execute("""
                     UPDATE users
                     SET full_name=?, specialty=?, experience_years=?, bio=?, avatar=?, phone=?, degree=?
@@ -231,7 +230,6 @@ def create_app(test_config=None):
                     doc["degree"],
                     existing["id"]
                 ))
-                # Khôi phục mật khẩu nếu mật khẩu cũ không thể đăng nhập
                 try:
                     if not check_password_hash(existing["password_hash"], doctor_default_pw):
                         database.execute("UPDATE users SET password_hash=? WHERE id=?", (generate_password_hash(doctor_default_pw), existing["id"]))
@@ -249,7 +247,6 @@ def create_app(test_config=None):
                     VALUES (?, ?, ?, 'ADMIN', 'Quản trị hệ thống', 'Quản trị viên')
                 """, (admin_user, generate_password_hash(admin_pass), "Quản trị viên PetCare"))
             else:
-                # Đảm bảo mật khẩu admin từ cấu hình luôn hoạt động
                 try:
                     if not check_password_hash(existing_admin["password_hash"], admin_pass):
                         database.execute("UPDATE users SET password_hash=? WHERE id=?", (generate_password_hash(admin_pass), existing_admin["id"]))
@@ -281,7 +278,6 @@ def create_app(test_config=None):
             for doc_idx, doc_row in enumerate(doctors):
                 for day_offset in range(30):
                     sched_date = (today_d + timedelta(days=day_offset)).isoformat()
-                    # Phân ca luân phiên
                     shift_val = shifts[(doc_idx + day_offset) % len(shifts)]
                     database.execute("""
                         INSERT OR IGNORE INTO doctor_schedules(doctor_id, schedule_date, shift)
@@ -428,7 +424,6 @@ def create_app(test_config=None):
         if not doctor:
             abort(404, description="Không tìm thấy thông tin bác sĩ yêu cầu.")
 
-        # Lấy lịch trực 7 ngày tới của bác sĩ
         today_str = date.today().isoformat()
         next_week = (date.today() + timedelta(days=7)).isoformat()
         schedules = database.execute("""
@@ -438,7 +433,6 @@ def create_app(test_config=None):
             ORDER BY schedule_date ASC
         """, (doctor_id, today_str, next_week)).fetchall()
 
-        # Danh sách bác sĩ khác để giới thiệu thêm
         other_doctors = database.execute("""
             SELECT id, full_name, specialty, avatar, degree, experience_years
             FROM users
@@ -481,7 +475,6 @@ def create_app(test_config=None):
         if current:
             return redirect(url_for("dashboard"))
 
-        # Xác định ngữ cảnh đăng nhập nếu vào từ url bác sĩ hoặc admin
         login_type = "general"
         if request.path.startswith("/admin"):
             login_type = "admin"
@@ -502,7 +495,6 @@ def create_app(test_config=None):
                 return redirect(url_for("dashboard"))
             flash("Tên đăng nhập hoặc mật khẩu không đúng.", "error")
 
-        # Nếu vào /admin/login thì render template admin_login.html cho tương thích bài test
         if login_type == "admin":
             return render_template("admin_login.html")
         return render_template("login.html", login_type=login_type)
@@ -565,7 +557,6 @@ def create_app(test_config=None):
         if current["role"] == "CASHIER":
             return redirect(url_for("cashier_dashboard"))
 
-        # Dashboard khách hàng
         client = customer()
         database = get_db()
         pets = database.execute("SELECT * FROM pets WHERE customer_id=? ORDER BY id DESC", (client["id"],)).fetchall() if client else []
@@ -660,21 +651,47 @@ def create_app(test_config=None):
         return render_template("vaccinations.html", pet=pet, vaccinations=vacc_list)
 
     # ── ĐẶT LỊCH & LỊCH HẸN ──────────────────────────────────────────────
+    def get_available_slots(doctor_id, scheduled_date, exclude_appointment_id=None):
+        """Lọc khung giờ trống của bác sĩ theo ngày, loại bỏ giờ đã đặt và giờ đã qua nếu là hôm nay."""
+        if not doctor_id or not scheduled_date:
+            return []
+        scheduled = get_db().execute(
+            "SELECT shift FROM doctor_schedules WHERE doctor_id=? AND schedule_date=?",
+            (doctor_id, scheduled_date)
+        ).fetchone()
+        if not scheduled:
+            return []
+
+        if exclude_appointment_id:
+            busy_rows = get_db().execute(
+                "SELECT time_slot FROM appointments WHERE doctor_id=? AND appointment_date=? AND status <> 'Đã hủy' AND id <> ?",
+                (doctor_id, scheduled_date, exclude_appointment_id)
+            ).fetchall()
+        else:
+            busy_rows = get_db().execute(
+                "SELECT time_slot FROM appointments WHERE doctor_id=? AND appointment_date=? AND status <> 'Đã hủy'",
+                (doctor_id, scheduled_date)
+            ).fetchall()
+
+        busy = {record[0] for record in busy_rows}
+        today_str = date.today().isoformat()
+        current_time_str = datetime.now().strftime("%H:%M")
+
+        available = []
+        for slot in slots_for_shift(scheduled["shift"]):
+            if slot in busy:
+                continue
+            if scheduled_date == today_str and slot <= current_time_str:
+                continue
+            available.append(slot)
+        return available
+
     @app.get("/api/slots")
     def slots():
         doctor_id = request.args.get("doctor_id", type=int)
         scheduled_date = request.args.get("date", "")
-        if not doctor_id or not scheduled_date:
-            return jsonify({"slots": []})
-
-        scheduled = get_db().execute("SELECT shift FROM doctor_schedules WHERE doctor_id=? AND schedule_date=?", (doctor_id, scheduled_date)).fetchone()
-        if not scheduled:
-            # Fallback nếu bác sĩ chưa đăng ký ca trực cụ thể ngày này nhưng vẫn làm việc
-            return jsonify({"slots": []})
-
-        busy = {record[0] for record in get_db().execute("SELECT time_slot FROM appointments WHERE doctor_id=? AND appointment_date=? AND status <> 'Đã hủy'", (doctor_id, scheduled_date))}
-        available_slots = [slot for slot in slots_for_shift(scheduled["shift"]) if slot not in busy]
-        return jsonify({"slots": available_slots})
+        exclude_id = request.args.get("exclude_id", type=int)
+        return jsonify({"slots": get_available_slots(doctor_id, scheduled_date, exclude_id)})
 
     @app.route("/dat-lich", methods=["GET", "POST"])
     def book_appointment():
@@ -691,7 +708,7 @@ def create_app(test_config=None):
         scheduled_date = request.form.get("appointment_date", "")
         service_id = request.form.get("service_id", type=int)
         doctor_id = request.form.get("doctor_id", type=int)
-        slot = request.form.get("time_slot", "")
+        slot = request.form.get("time_slot", "").strip()
 
         try:
             valid_date = date.fromisoformat(scheduled_date)
@@ -727,9 +744,12 @@ def create_app(test_config=None):
                 flash("Số điện thoại chưa đúng định dạng.", "error")
                 return redirect(url_for("book_appointment"))
 
-        schedule = database.execute("SELECT shift FROM doctor_schedules WHERE doctor_id=? AND schedule_date=?", (doctor_id, scheduled_date)).fetchone() if doctor_id else None
-        if doctor_id and (slot not in SLOTS or not schedule or slot not in slots_for_shift(schedule["shift"])):
-            flash("Bác sĩ hoặc khung giờ không khả dụng.", "error")
+        if doctor_id:
+            if not slot or slot not in get_available_slots(doctor_id, scheduled_date):
+                flash("Bác sĩ không có lịch trực hoặc khung giờ này không còn trống.", "error")
+                return redirect(url_for("book_appointment"))
+        elif slot and scheduled_date == date.today().isoformat() and slot <= datetime.now().strftime("%H:%M"):
+            flash("Không thể đặt khung giờ đã trôi qua trong ngày hôm nay.", "error")
             return redirect(url_for("book_appointment"))
 
         try:
@@ -740,24 +760,25 @@ def create_app(test_config=None):
                 full_name, phone, pet_name, scheduled_date, service["name"],
                 request.form.get("note", "").strip()[:1000], "Chờ duyệt",
                 client["id"] if client else None, pet["id"] if pet else None,
-                doctor_id, service_id, slot or None
+                doctor_id, service["id"], slot or None
             ))
-            # Thông báo cho Bác sĩ nếu có chỉ định bác sĩ
             if doctor_id:
                 notify(doctor_id, f"Bạn có lịch hẹn mới #{cursor.lastrowid} cho thú cưng {pet_name} vào ngày {scheduled_date} ({slot or 'Chưa chọn giờ'}).")
             database.commit()
         except sqlite3.IntegrityError:
             database.rollback()
-            flash("Khung giờ này vừa được đặt. Vui lòng chọn giờ khác.", "error")
+            flash("Khung giờ này vừa được khách hàng khác đặt. Vui lòng chọn giờ khác.", "error")
             return redirect(url_for("book_appointment"))
 
         flash("Đặt lịch thành công! Đội ngũ PetCare sẽ xác nhận lịch hẹn của bạn sớm nhất.", "success")
         return redirect(url_for("appointments") if client else url_for("book_appointment"))
 
     @app.get("/appointments")
+    @app.get("/my-appointments")
     @role_required("CUSTOMER")
     def appointments():
-        appts = get_db().execute("""
+        database = get_db()
+        appts = database.execute("""
             SELECT a.*, u.full_name doctor_name, u.avatar doctor_avatar, i.id invoice_id, i.total_amount, mr.id record_id
             FROM appointments a
             LEFT JOIN users u ON u.id=a.doctor_id
@@ -766,7 +787,8 @@ def create_app(test_config=None):
             WHERE a.customer_id=?
             ORDER BY a.appointment_date DESC, a.time_slot DESC
         """, (customer()["id"],)).fetchall()
-        return render_template("appointments.html", appointments=appts)
+        doctors = database.execute("SELECT id, full_name, specialty FROM users WHERE role='DOCTOR' AND is_active=1 ORDER BY full_name").fetchall()
+        return render_template("appointments.html", appointments=appts, doctors=doctors)
 
     @app.get("/medical-records/<int:appointment_id>")
     @login_required
@@ -802,9 +824,62 @@ def create_app(test_config=None):
         elif appointment["status"] not in ("Chờ duyệt", "Đã xác nhận"):
             flash("Lịch hẹn này không thể hủy vì đã hoặc đang trong quá trình thực hiện.", "error")
         else:
-            get_db().execute("UPDATE appointments SET status='Đã hủy' WHERE id=?", (appointment_id,))
-            get_db().commit()
+            database = get_db()
+            database.execute("UPDATE appointments SET status='Đã hủy' WHERE id=?", (appointment_id,))
+            if appointment["doctor_id"]:
+                notify(appointment["doctor_id"], f"Khách hàng đã hủy lịch hẹn #{appointment_id} ({appointment['pet_name']}) ngày {appointment['appointment_date']} lúc {appointment['time_slot'] or 'N/A'}.")
+            database.commit()
             flash("Đã hủy lịch hẹn thành công.", "success")
+        return redirect(url_for("appointments"))
+
+    @app.post("/appointments/<int:appointment_id>/reschedule")
+    @role_required("CUSTOMER")
+    def reschedule_appointment(appointment_id):
+        appointment = appointment_or_404(appointment_id)
+        if appointment["customer_id"] != customer()["id"]:
+            abort(403)
+        if appointment["status"] not in ("Chờ duyệt", "Đã xác nhận"):
+            flash("Chỉ có thể dời lịch khi lịch hẹn ở trạng thái Chờ duyệt hoặc Đã xác nhận.", "error")
+            return redirect(url_for("appointments"))
+
+        current_start = datetime.combine(date.fromisoformat(appointment["appointment_date"]), time.fromisoformat(appointment["time_slot"] or "00:00"))
+        if current_start - datetime.now() < timedelta(hours=4):
+            flash("Chỉ được dời lịch trước giờ khám cũ tối thiểu 4 tiếng theo quy định.", "error")
+            return redirect(url_for("appointments"))
+
+        new_date = request.form.get("appointment_date", "").strip()
+        new_slot = request.form.get("time_slot", "").strip()
+        new_doctor_id = request.form.get("doctor_id", type=int) or appointment["doctor_id"]
+        reason = request.form.get("reschedule_note", "").strip()[:500]
+
+        try:
+            valid_new_date = date.fromisoformat(new_date)
+        except ValueError:
+            valid_new_date = None
+
+        if not valid_new_date or valid_new_date < date.today():
+            flash("Ngày khám mới không hợp lệ.", "error")
+            return redirect(url_for("appointments"))
+
+        if new_doctor_id:
+            if not new_slot or new_slot not in get_available_slots(new_doctor_id, new_date, exclude_appointment_id=appointment_id):
+                flash("Bác sĩ không trực hoặc khung giờ mới đã có người đặt.", "error")
+                return redirect(url_for("appointments"))
+
+        database = get_db()
+        try:
+            database.execute("""
+                UPDATE appointments
+                SET appointment_date=?, time_slot=?, doctor_id=?, reschedule_note=?, status='Chờ duyệt'
+                WHERE id=?
+            """, (new_date, new_slot or None, new_doctor_id, reason, appointment_id))
+            if new_doctor_id:
+                notify(new_doctor_id, f"Lịch hẹn #{appointment_id} ({appointment['pet_name']}) đã được khách dời sang {new_date} lúc {new_slot}.")
+            database.commit()
+            flash("Đã gửi yêu cầu dời lịch thành công! Vui lòng chờ phòng khám xác nhận lại.", "success")
+        except sqlite3.IntegrityError:
+            database.rollback()
+            flash("Khung giờ mới vừa có người đặt. Vui lòng chọn khung giờ khác.", "error")
         return redirect(url_for("appointments"))
 
     @app.get("/notifications")
@@ -824,13 +899,11 @@ def create_app(test_config=None):
         doctor_id = current_doctor["id"]
         today_iso = date.today().isoformat()
 
-        # Thống kê nhanh cho bác sĩ
         today_count = database.execute("SELECT COUNT(*) FROM appointments WHERE doctor_id=? AND appointment_date=?", (doctor_id, today_iso)).fetchone()[0]
         pending_count = database.execute("SELECT COUNT(*) FROM appointments WHERE doctor_id=? AND appointment_date=? AND status IN ('Đã xác nhận', 'Đang khám')", (doctor_id, today_iso)).fetchone()[0]
         completed_count = database.execute("SELECT COUNT(*) FROM appointments WHERE doctor_id=? AND status='Đã hoàn thành'", (doctor_id,)).fetchone()[0]
         total_assigned = database.execute("SELECT COUNT(*) FROM appointments WHERE doctor_id=?", (doctor_id,)).fetchone()[0]
 
-        # Bộ lọc ca khám
         date_filter = request.args.get("date_filter", "today")
         status_filter = request.args.get("status_filter", "all")
         query_text = request.args.get("q", "").strip()
@@ -868,7 +941,6 @@ def create_app(test_config=None):
         sql += " ORDER BY a.appointment_date ASC, a.time_slot ASC"
         appointments = database.execute(sql, tuple(params)).fetchall()
 
-        # Lịch trực sắp tới của bác sĩ
         schedules = database.execute("""
             SELECT schedule_date, shift
             FROM doctor_schedules
@@ -1012,7 +1084,6 @@ def create_app(test_config=None):
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, (appointment_id, appointment["pet_id"], user()["id"]) + values + (attachment,))
 
-            # Cập nhật cân nặng mới nhất cho hồ sơ thú cưng nếu có
             if request.form.get("weight"):
                 try:
                     database.execute("UPDATE pets SET weight=? WHERE id=?", (float(request.form.get("weight")), appointment["pet_id"]))
@@ -1146,7 +1217,6 @@ def create_app(test_config=None):
         """).fetchall()
         chart_data = [dict(row) for row in reversed(chart)]
 
-        # Tìm kiếm và lọc lịch hẹn cho Admin
         status_filter = request.args.get("status", "")
         q = request.args.get("q", "").strip()
         appt_sql = """
@@ -1306,20 +1376,29 @@ def create_app(test_config=None):
                 flash("Thông tin lịch hẹn chưa hợp lệ.", "error")
             else:
                 status = request.form.get("status") if request.form.get("status") in LEGACY_STATUSES else "Chờ duyệt"
-                if appointment:
-                    database.execute("""
-                        UPDATE appointments
-                        SET full_name=?, phone=?, pet_name=?, appointment_date=?, service=?, note=?, status=?, doctor_id=?, time_slot=?
-                        WHERE id=?
-                    """, tuple(fields.values()) + (status, doctor_id, time_slot, appointment_id))
-                else:
-                    database.execute("""
-                        INSERT INTO appointments(full_name, phone, pet_name, appointment_date, service, note, status, doctor_id, time_slot)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """, tuple(fields.values()) + (status, doctor_id, time_slot))
-                database.commit()
-                flash("Đã lưu lịch hẹn.", "success")
-                return redirect(url_for("admin_dashboard"))
+                try:
+                    if appointment:
+                        old_status = appointment["status"]
+                        database.execute("""
+                            UPDATE appointments
+                            SET full_name=?, phone=?, pet_name=?, appointment_date=?, service=?, note=?, status=?, doctor_id=?, time_slot=?
+                            WHERE id=?
+                        """, tuple(fields.values()) + (status, doctor_id, time_slot, appointment_id))
+                        if status == "Đã xác nhận" and old_status != "Đã xác nhận" and appointment["customer_id"]:
+                            cust = database.execute("SELECT user_id FROM customers WHERE id=?", (appointment["customer_id"],)).fetchone()
+                            if cust:
+                                notify(cust["user_id"], f"Lịch hẹn khám #{appointment_id} của bé {fields['pet_name']} vào ngày {fields['appointment_date']} ({time_slot or 'N/A'}) đã được xác nhận.")
+                    else:
+                        database.execute("""
+                            INSERT INTO appointments(full_name, phone, pet_name, appointment_date, service, note, status, doctor_id, time_slot)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """, tuple(fields.values()) + (status, doctor_id, time_slot))
+                    database.commit()
+                    flash("Đã lưu lịch hẹn.", "success")
+                    return redirect(url_for("admin_dashboard"))
+                except sqlite3.IntegrityError:
+                    database.rollback()
+                    flash("Bác sĩ đã có lịch hẹn khác trong khung giờ này. Vui lòng chọn giờ khác.", "error")
 
         return render_template("admin_appointment_form.html", appointment=appointment, statuses=LEGACY_STATUSES, doctors=doctors, services=service_list)
 
@@ -1329,27 +1408,32 @@ def create_app(test_config=None):
         status = request.form.get("status", "")
         if status not in LEGACY_STATUSES:
             abort(400)
-        result = get_db().execute("UPDATE appointments SET status=? WHERE id=?", (status, appointment_id))
-        get_db().commit()
-        if not result.rowcount:
-            abort(404)
-        flash("Đã cập nhật trạng thái lịch hẹn.", "success")
+        database = get_db()
+        appointment = appointment_or_404(appointment_id)
+        old_status = appointment["status"]
+
+        try:
+            database.execute("UPDATE appointments SET status=? WHERE id=?", (status, appointment_id))
+            if status == "Đã xác nhận" and old_status != "Đã xác nhận" and appointment["customer_id"]:
+                cust = database.execute("SELECT user_id FROM customers WHERE id=?", (appointment["customer_id"],)).fetchone()
+                if cust:
+                    notify(cust["user_id"], f"Lịch hẹn khám #{appointment_id} của bé {appointment['pet_name']} vào ngày {appointment['appointment_date']} ({appointment['time_slot'] or 'N/A'}) đã được xác nhận.")
+            database.commit()
+            flash("Đã cập nhật trạng thái lịch hẹn.", "success")
+        except sqlite3.IntegrityError:
+            database.rollback()
+            flash("Không thể cập nhật trạng thái vì khung giờ của bác sĩ này đã có lịch hẹn khác.", "error")
         return redirect(url_for("admin_dashboard"))
 
     @app.post("/admin/appointments/<int:appointment_id>/delete")
     @admin_required
     def delete_appointment(appointment_id):
         database = get_db()
-        # Xóa các hóa đơn và mục phụ thu liên kết nếu có (tránh lỗi khóa ngoại)
         invoices = database.execute("SELECT id FROM invoices WHERE appointment_id=?", (appointment_id,)).fetchall()
         for inv in invoices:
             database.execute("DELETE FROM invoice_items WHERE invoice_id=?", (inv["id"],))
             database.execute("DELETE FROM invoices WHERE id=?", (inv["id"],))
-        
-        # Xóa hồ sơ bệnh án liên kết nếu có
         database.execute("DELETE FROM medical_records WHERE appointment_id=?", (appointment_id,))
-        
-        # Xóa lịch hẹn
         database.execute("DELETE FROM appointments WHERE id=?", (appointment_id,))
         database.commit()
         flash("Đã xóa lịch hẹn và dữ liệu liên quan thành công.", "success")
