@@ -2,12 +2,54 @@
 {% block title %}Đặt lịch khám bệnh trực tuyến | PetCare{% endblock %}
 
 {% block content %}
+<style>
+  .slot-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+    gap: 10px;
+    margin-top: 8px;
+  }
+  .slot-btn {
+    padding: 10px 12px;
+    border: 1.5px solid #cbd5e1;
+    border-radius: 10px;
+    background: #ffffff;
+    color: #0f172a;
+    font-weight: 600;
+    font-size: 0.95rem;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    text-align: center;
+  }
+  .slot-btn:hover {
+    border-color: #0284c7;
+    background: #f0f9ff;
+    color: #0284c7;
+  }
+  .slot-btn.active {
+    background: linear-gradient(135deg, #0284c7, #10b981);
+    border-color: transparent;
+    color: #ffffff;
+    box-shadow: 0 4px 12px rgba(2, 132, 199, 0.3);
+    transform: translateY(-1px);
+  }
+  .slot-empty-box {
+    padding: 14px 16px;
+    border-radius: 10px;
+    background: #fef2f2;
+    border: 1px dashed #fca5a5;
+    color: #b91c1c;
+    font-size: 0.9rem;
+    margin-top: 8px;
+  }
+</style>
+
 <section class="section booking-page-section">
   <div class="container max-w-800">
     <div class="section-heading text-center mb-4">
       <span class="eyebrow">ĐẶT LỊCH HẸN TRỰC TUYẾN</span>
       <h1>Phiếu Đặt Lịch Khám Thú Cưng</h1>
-      <p class="text-muted">Chủ động chọn bác sĩ chuyên khoa và thời gian phù hợp để bé được thăm khám chu đáo nhất.</p>
+      <p class="text-muted">Chủ động chọn bác sĩ chuyên khoa và khung giờ trống phù hợp để bé được thăm khám chu đáo nhất.</p>
     </div>
 
     <div class="booking-card-modern">
@@ -20,35 +62,32 @@
         </span>
         <div>
           <strong>Xin chào {{ current_user.full_name }}!</strong>
-          <small class="d-block text-muted">Hệ thống đã nhận diện tài khoản của bạn. Vui lòng chọn thú cưng để tiếp
-            tục.</small>
+          <small class="d-block text-muted">Hệ thống đã nhận diện tài khoản của bạn. Vui lòng chọn thú cưng và khung giờ khám.</small>
         </div>
       </div>
       {% else %}
       <div class="guest-notice-strip mb-4">
-        <span>💡 <strong>Mẹo:</strong> <a href="{{ url_for('login') }}">Đăng nhập tài khoản</a> để quản lý thú cưng, lưu
-          bệnh án điện tử và tích lũy ưu đãi khám.</span>
+        <span><strong>Mẹo:</strong> <a href="{{ url_for('login') }}">Đăng nhập tài khoản</a> để chọn nhanh thú cưng của bạn, lưu bệnh án điện tử và nhận thông báo nhắc lịch.</span>
       </div>
       {% endif %}
 
       <form id="bookingForm" method="post" action="{{ url_for('book_appointment') }}" class="stack-form modern-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
+        <!-- Bước 1: Chọn Thú cưng -->
         {% if current_user and current_user.role == 'CUSTOMER' %}
         <div class="form-group">
-          <label for="petSelect">Thú cưng cần khám <span class="req-star">*</span></label>
+          <label for="petSelect">1. Thú cưng cần khám <span class="req-star">*</span></label>
           <select id="petSelect" name="pet_id" class="form-control" required>
             {% for pet in pets %}
-            <option value="{{ pet.id }}">{{ pet.name }} ({{ pet.species }}{% if pet.breed %} - {{ pet.breed }}{% endif
-              %})</option>
+            <option value="{{ pet.id }}">{{ pet.name }} ({{ pet.species }}{% if pet.breed %} - {{ pet.breed }}{% endif %})</option>
             {% else %}
             <option value="">Bạn chưa có hồ sơ thú cưng</option>
             {% endfor %}
           </select>
           {% if not pets %}
           <div class="mt-2 text-sm text-danger">
-            Bạn chưa thêm thú cưng nào. <a href="{{ url_for('pet_form') }}" class="font-bold underline">Thêm thú cưng
-              ngay</a> trước khi đặt lịch.
+            Bạn chưa thêm thú cưng nào. <a href="{{ url_for('pet_form') }}" class="font-bold underline">Thêm thú cưng ngay</a> trước khi đặt lịch.
           </div>
           {% endif %}
         </div>
@@ -69,60 +108,55 @@
         </div>
         {% endif %}
 
-        <!-- Chọn Dịch vụ -->
+        <!-- Bước 2: Chọn Dịch vụ -->
         <div class="form-group">
-          <label>Chọn dịch vụ khám <span class="req-star">*</span></label>
+          <label for="serviceSelect">2. Chọn dịch vụ khám <span class="req-star">*</span></label>
           <select id="serviceSelect" name="service_id" class="form-control" required>
             {% for svc in service_list %}
-            <option value="{{ svc.id }}" {% if request.args.get('service')==svc.name %}selected{% endif %}>
+            <option value="{{ svc.id }}" {% if request.args.get('service') == svc.name %}selected{% endif %}>
               {{ svc.name }} — {{ '{:,.0f}'.format(svc.price) }}đ
             </option>
             {% endfor %}
           </select>
         </div>
 
-        <!-- Chọn Bác sĩ -->
-        <div class="form-group">
-          <label>Bác sĩ chuyên khoa phụ trách</label>
-          <select id="doctorId" name="doctor_id" class="form-control">
-            <option value="">Để trung tâm chỉ định bác sĩ phù hợp nhất</option>
-            {% for doc in doctors %}
-            <option value="{{ doc.id }}" {% if request.args.get('doctor_id')|string==doc.id|string %}selected{% endif
-              %}>
-              {{ doc.full_name }} ({{ doc.specialty }})
-            </option>
-            {% endfor %}
-          </select>
-        </div>
-
-        <!-- Chọn Ngày và Giờ -->
+        <!-- Bước 3: Chọn Bác sĩ & Ngày khám -->
         <div class="form-grid-2">
           <div class="form-group">
-            <label>Ngày khám dự kiến <span class="req-star">*</span></label>
-            <input id="appointmentDate" type="date" name="appointment_date" value="{{ request.args.get('date', '') }}"
-              class="form-control" required>
+            <label for="doctorId">3. Bác sĩ chuyên khoa phụ trách</label>
+            <select id="doctorId" name="doctor_id" class="form-control">
+              <option value="">Để trung tâm chỉ định bác sĩ phù hợp</option>
+              {% for doc in doctors %}
+              <option value="{{ doc.id }}" {% if request.args.get('doctor_id')|string == doc.id|string %}selected{% endif %}>
+                {{ doc.full_name }} ({{ doc.specialty }})
+              </option>
+              {% endfor %}
+            </select>
           </div>
 
           <div class="form-group">
-            <label>Khung giờ khám</label>
-            <select id="slotSelect" name="time_slot" class="form-control">
-              <option value="">-- Chọn khung giờ khám --</option>
-            </select>
-            <small class="text-muted d-block mt-1" id="slotHelpText">Chọn bác sĩ và ngày để xem các khung giờ
-              trống.</small>
+            <label for="appointmentDate">4. Ngày khám dự kiến <span class="req-star">*</span></label>
+            <input id="appointmentDate" type="date" name="appointment_date" value="{{ request.args.get('date', '') }}" class="form-control" required>
           </div>
+        </div>
+
+        <!-- Bước 4: Chọn Slot giờ dạng nút bấm trực quan -->
+        <div class="form-group">
+          <label>5. Chọn khung giờ khám (Time Slot) <span class="req-star">*</span></label>
+          <input type="hidden" id="timeSlotInput" name="time_slot" required>
+          <small class="text-muted d-block" id="slotHelpText">Chọn bác sĩ và ngày khám để hiển thị các khung giờ còn trống.</small>
+          <div id="slotButtonsContainer" class="slot-grid"></div>
         </div>
 
         <div class="form-group">
           <label>Mô tả triệu chứng hoặc ghi chú dặn dò</label>
-          <textarea name="note" rows="3" class="form-control"
-            placeholder="Ví dụ: Bé bị biếng ăn 2 ngày nay, có nôn mửa nhẹ; hoặc hẹn tái khám vắc-xin mũi 2..."></textarea>
+          <textarea name="note" rows="3" class="form-control" placeholder="Ví dụ: Bé bị biếng ăn 2 ngày nay, có nôn mửa nhẹ; hoặc hẹn tái khám vắc-xin mũi 2..."></textarea>
         </div>
 
         <div class="form-actions mt-4">
-          <button id="submitBtn" class="btn btn-primary btn-block btn-lg" type="submit">
+          <button id="submitBtn" class="btn btn-primary btn-block btn-lg" type="submit" {% if current_user and current_user.role == 'CUSTOMER' and not pets %}disabled{% endif %}>
             <span class="btn-text">
-              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:6px"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>Xác nhận Gửi Yêu Cầu Đặt Lịch
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:6px"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>Xác nhận Đặt Lịch Khám
             </span>
             <span class="btn-loading" hidden>
               <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:6px"><line x1="12" y1="2" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="4.93" y1="4.93" x2="7.76" y2="7.76"/><line x1="16.24" y1="16.24" x2="19.07" y2="19.07"/><line x1="2" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="22" y2="12"/><line x1="4.93" y1="19.07" x2="7.76" y2="16.24"/><line x1="16.24" y1="7.76" x2="19.07" y2="4.93"/></svg>Đang xử lý...
@@ -136,16 +170,57 @@
 
 <script>
   document.addEventListener('DOMContentLoaded', () => {
+    const form = document.getElementById('bookingForm');
     const doctorSelect = document.getElementById('doctorId');
     const dateInput = document.getElementById('appointmentDate');
-    const slotSelect = document.getElementById('slotSelect');
+    const slotInput = document.getElementById('timeSlotInput');
+    const slotContainer = document.getElementById('slotButtonsContainer');
     const slotHelp = document.getElementById('slotHelpText');
+    const submitBtn = document.getElementById('submitBtn');
+    const hasPets = {{ 'false' if (current_user and current_user.role == 'CUSTOMER' and not pets) else 'true' }};
 
-    // Khởi tạo min date là hôm nay
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const now = new Date();
+    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     dateInput.min = todayIso;
     if (!dateInput.value) {
       dateInput.value = todayIso;
+    }
+
+    function renderSlotButtons(slots) {
+      slotContainer.innerHTML = '';
+      slotInput.value = '';
+
+      if (!slots || slots.length === 0) {
+        slotContainer.className = '';
+        slotContainer.innerHTML = '<div class="slot-empty-box">Bác sĩ không có lịch trực hoặc đã kín toàn bộ khung giờ trong ngày này. Vui lòng chọn ngày khác hoặc chọn bác sĩ khác.</div>';
+        if (submitBtn) submitBtn.disabled = true;
+        return;
+      }
+
+      slotContainer.className = 'slot-grid';
+      slots.forEach((slot, index) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'slot-btn' + (index === 0 ? ' active' : '');
+        btn.textContent = slot;
+        btn.dataset.slot = slot;
+
+        if (index === 0) {
+          slotInput.value = slot;
+        }
+
+        btn.addEventListener('click', () => {
+          slotContainer.querySelectorAll('.slot-btn').forEach(b => b.classList.remove('active'));
+          btn.classList.add('active');
+          slotInput.value = slot;
+        });
+
+        slotContainer.appendChild(btn);
+      });
+
+      if (submitBtn && hasPets) {
+        submitBtn.disabled = false;
+      }
     }
 
     async function updateAvailableSlots() {
@@ -153,15 +228,28 @@
       const dateVal = dateInput.value;
 
       if (!dateVal) {
-        slotSelect.innerHTML = '<option value="">Vui lòng chọn ngày khám trước</option>';
+        slotContainer.innerHTML = '';
+        slotInput.value = '';
+        if (slotHelp) slotHelp.textContent = 'Vui lòng chọn ngày khám trước.';
         return;
       }
 
       if (!docId) {
-        // Khi không chọn bác sĩ cụ thể, hiển thị các slot mặc định tiêu chuẩn
-        const defaultSlots = ["08:00", "08:30", "09:00", "09:30", "10:00", "10:30", "13:30", "14:00", "14:30", "15:00", "15:30", "16:00"];
-        slotSelect.innerHTML = defaultSlots.map(s => `<option value="${s}">${s}</option>`).join('');
-        if (slotHelp) slotHelp.textContent = 'Trung tâm sẽ phân công bác sĩ trực ca tương ứng.';
+        const allSlots = ["08:00", "08:30", "09:00", "09:30", "10:00", "10:30", "13:30", "14:00", "14:30", "15:00", "15:30", "16:00"];
+        const currentNow = new Date();
+        const currentToday = `${currentNow.getFullYear()}-${String(currentNow.getMonth() + 1).padStart(2, '0')}-${String(currentNow.getDate()).padStart(2, '0')}`;
+        const currentTime = `${String(currentNow.getHours()).padStart(2, '0')}:${String(currentNow.getMinutes()).padStart(2, '0')}`;
+
+        const validSlots = dateVal === currentToday
+          ? allSlots.filter(s => s > currentTime)
+          : allSlots;
+
+        renderSlotButtons(validSlots);
+        if (slotHelp) {
+          slotHelp.textContent = validSlots.length > 0
+            ? 'Chọn một khung giờ bên dưới (trung tâm sẽ sắp xếp bác sĩ trực ca tương ứng).'
+            : 'Đã hết khung giờ nhận khách trong ngày hôm nay. Vui lòng chọn ngày mai.';
+        }
         return;
       }
 
@@ -169,26 +257,29 @@
       try {
         const res = await fetch(`/api/slots?doctor_id=${docId}&date=${dateVal}`);
         const data = await res.json();
-        if (data.slots && data.slots.length > 0) {
-          slotSelect.innerHTML = data.slots.map(s => `<option value="${s}">${s}</option>`).join('');
-          if (slotHelp) slotHelp.textContent = `Bác sĩ có ${data.slots.length} khung giờ trống trong ngày này.`;
-        } else {
-          // Fallback slot
-          const fallbackSlots = ["08:30", "09:30", "10:30", "14:00", "15:30"];
-          slotSelect.innerHTML = fallbackSlots.map(s => `<option value="${s}">${s}</option>`).join('');
-          if (slotHelp) slotHelp.textContent = 'Khung giờ tiêu chuẩn tiếp nhận của bác sĩ.';
+        const available = data.slots || [];
+        renderSlotButtons(available);
+        if (slotHelp) {
+          slotHelp.textContent = available.length > 0
+            ? `Bác sĩ có ${available.length} khung giờ trống. Bấm chọn một giờ bên dưới:`
+            : 'Không có khung giờ trống khả dụng.';
         }
       } catch (e) {
-        const fallbackSlots = ["08:30", "09:30", "10:30", "14:00", "15:30"];
-        slotSelect.innerHTML = fallbackSlots.map(s => `<option value="${s}">${s}</option>`).join('');
-        if (slotHelp) slotHelp.textContent = 'Khung giờ tiếp nhận tiêu chuẩn.';
+        renderSlotButtons([]);
+        if (slotHelp) slotHelp.textContent = 'Không thể tải danh sách giờ khám. Vui lòng tải lại trang.';
       }
     }
+
+    form?.addEventListener('submit', (e) => {
+      if (!slotInput.value) {
+        e.preventDefault();
+        alert('Vui lòng chọn một khung giờ khám còn trống.');
+      }
+    });
 
     doctorSelect?.addEventListener('change', updateAvailableSlots);
     dateInput?.addEventListener('change', updateAvailableSlots);
 
-    // Kích hoạt ngay lúc tải trang
     updateAvailableSlots();
   });
 </script>
