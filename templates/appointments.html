@@ -2,12 +2,67 @@
 {% block title %}Lịch hẹn & Bệnh án của tôi | PetCare{% endblock %}
 
 {% block portal_content %}
+<style>
+  .reschedule-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.55);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 10000;
+    padding: 16px;
+  }
+  .reschedule-modal-backdrop.open {
+    display: flex;
+  }
+  .reschedule-modal-card {
+    background: #ffffff;
+    border-radius: 16px;
+    width: 100%;
+    max-width: 520px;
+    padding: 24px;
+    box-shadow: 0 20px 45px rgba(15, 23, 42, 0.25);
+    animation: modalFadeIn 0.2s ease;
+  }
+  @keyframes modalFadeIn {
+    from { opacity: 0; transform: translateY(-10px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .reschedule-slot-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .reschedule-slot-btn {
+    padding: 8px 10px;
+    border: 1.5px solid #cbd5e1;
+    border-radius: 8px;
+    background: #fff;
+    font-weight: 600;
+    font-size: 0.9rem;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .reschedule-slot-btn:hover {
+    border-color: #0284c7;
+    background: #f0f9ff;
+    color: #0284c7;
+  }
+  .reschedule-slot-btn.active {
+    background: linear-gradient(135deg, #0284c7, #10b981);
+    border-color: transparent;
+    color: #fff;
+  }
+</style>
+
 <div class="page-container">
   <div class="section-card-header mb-4" style="margin-bottom:2.2rem !important;">
     <div class="header-titles">
       <span class="eyebrow">HỒ SƠ KHÁM CHỮA BỆNH</span>
       <h1>Lịch hẹn khám & Kết quả Bệnh án</h1>
-      <p class="text-muted">Theo dõi tiến trình các ca khám, xem lại bệnh án điện tử và hóa đơn chi phí.</p>
+      <p class="text-muted">Theo dõi tiến trình các ca khám, dời/hủy lịch hẹn, xem lại bệnh án điện tử và hóa đơn chi phí.</p>
     </div>
     <div class="header-actions" style="margin-top:1rem;">
       <a href="{{ url_for('book_appointment') }}" class="btn btn-primary btn-sm">
@@ -47,7 +102,12 @@
                     {% if appt.note %}
                       <small class="d-block text-muted" title="{{ appt.note }}">
                         <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;margin-right:2px"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-                        {{ appt.note[:30] }}...
+                        {{ appt.note[:30] }}{% if appt.note|length > 30 %}...{% endif %}
+                      </small>
+                    {% endif %}
+                    {% if appt.reschedule_note %}
+                      <small class="d-block text-info" title="{{ appt.reschedule_note }}">
+                        Lý do dời: {{ appt.reschedule_note[:28] }}{% if appt.reschedule_note|length > 28 %}...{% endif %}
                       </small>
                     {% endif %}
                   </div>
@@ -86,7 +146,19 @@
                   {% endif %}
 
                   {% if appt.status in ('Chờ duyệt', 'Đã xác nhận') %}
-                    <form method="post" action="{{ url_for('cancel_appointment', appointment_id=appt.id) }}" class="inline-form" data-confirm="Bạn có chắc chắn muốn hủy lịch hẹn khám này không?">
+                    <button
+                      type="button"
+                      class="btn btn-outline-primary btn-xs js-open-reschedule"
+                      data-id="{{ appt.id }}"
+                      data-pet="{{ appt.pet_name }}"
+                      data-date="{{ appt.appointment_date }}"
+                      data-slot="{{ appt.time_slot or '' }}"
+                      data-doctor="{{ appt.doctor_id or '' }}"
+                    >
+                      <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;margin-right:3px"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>Dời lịch
+                    </button>
+
+                    <form method="post" action="{{ url_for('cancel_appointment', appointment_id=appt.id) }}" class="inline-form" onsubmit="return confirm('Bạn có chắc chắn muốn hủy lịch hẹn #{{ appt.id }} của bé {{ appt.pet_name }} không? (Lưu ý: Chỉ được hủy trước giờ khám tối thiểu 4 tiếng)');">
                       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                       <button class="btn btn-outline-danger btn-xs" type="submit">
                         <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;margin-right:3px"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>Hủy lịch
@@ -118,4 +190,147 @@
     </div>
   </div>
 </div>
+
+<!-- Hộp thoại Xin dời lịch hẹn -->
+<div id="rescheduleModal" class="reschedule-modal-backdrop" aria-hidden="true">
+  <div class="reschedule-modal-card">
+    <div class="d-flex justify-between align-center mb-3" style="display:flex;justify-content:space-between;align-items:center;">
+      <h3 style="margin:0;">Xin dời lịch hẹn <span id="rescheduleApptTitle" class="text-primary"></span></h3>
+      <button type="button" id="closeRescheduleBtn" class="btn btn-outline-secondary btn-xs">Đóng</button>
+    </div>
+    <p class="text-muted text-sm mb-3">Lưu ý: Chỉ được phép dời lịch trước giờ khám cũ tối thiểu <strong>4 tiếng</strong>.</p>
+
+    <form id="rescheduleForm" method="post" action="">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" id="rescheduleTimeSlot" name="time_slot" required>
+
+      <div class="form-group mb-3">
+        <label for="rescheduleDoctor">Bác sĩ phụ trách</label>
+        <select id="rescheduleDoctor" name="doctor_id" class="form-control">
+          <option value="">Giữ nguyên / Trung tâm chỉ định</option>
+          {% for doc in doctors %}
+            <option value="{{ doc.id }}">{{ doc.full_name }} ({{ doc.specialty }})</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="form-group mb-3">
+        <label for="rescheduleDate">Ngày khám mới <span class="req-star">*</span></label>
+        <input type="date" id="rescheduleDate" name="appointment_date" class="form-control" required>
+      </div>
+
+      <div class="form-group mb-3">
+        <label>Khung giờ mới còn trống <span class="req-star">*</span></label>
+        <small id="rescheduleSlotHelp" class="d-block text-muted">Chọn bác sĩ và ngày khám mới để xem giờ trống.</small>
+        <div id="rescheduleSlotContainer" class="reschedule-slot-grid"></div>
+      </div>
+
+      <div class="form-group mb-4">
+        <label for="rescheduleNote">Lý do dời lịch</label>
+        <textarea id="rescheduleNote" name="reschedule_note" rows="2" class="form-control" placeholder="Nhập lý do bạn muốn đổi lịch hẹn (không bắt buộc)..."></textarea>
+      </div>
+
+      <div style="display:flex;gap:10px;justify-content:flex-end;">
+        <button type="button" id="cancelRescheduleModalBtn" class="btn btn-outline-secondary">Hủy bỏ</button>
+        <button type="submit" id="submitRescheduleBtn" class="btn btn-primary">Xác nhận Dời lịch</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+  document.addEventListener('DOMContentLoaded', () => {
+    const modal = document.getElementById('rescheduleModal');
+    const form = document.getElementById('rescheduleForm');
+    const titleEl = document.getElementById('rescheduleApptTitle');
+    const doctorEl = document.getElementById('rescheduleDoctor');
+    const dateEl = document.getElementById('rescheduleDate');
+    const slotInput = document.getElementById('rescheduleTimeSlot');
+    const slotContainer = document.getElementById('rescheduleSlotContainer');
+    const slotHelp = document.getElementById('rescheduleSlotHelp');
+    const submitBtn = document.getElementById('submitRescheduleBtn');
+
+    let activeApptId = null;
+
+    const now = new Date();
+    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    dateEl.min = todayIso;
+
+    function closeModal() {
+      modal.classList.remove('open');
+      modal.setAttribute('aria-hidden', 'true');
+    }
+
+    function renderModalSlots(slots) {
+      slotContainer.innerHTML = '';
+      slotInput.value = '';
+      if (!slots || slots.length === 0) {
+        slotContainer.innerHTML = '<small class="text-danger" style="grid-column:1/-1;">Không có khung giờ trống trong ngày này.</small>';
+        submitBtn.disabled = true;
+        return;
+      }
+      slots.forEach((slot, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'reschedule-slot-btn' + (idx === 0 ? ' active' : '');
+        btn.textContent = slot;
+        if (idx === 0) slotInput.value = slot;
+        btn.addEventListener('click', () => {
+          slotContainer.querySelectorAll('.reschedule-slot-btn').forEach(b => b.classList.remove('active'));
+          btn.classList.add('active');
+          slotInput.value = slot;
+        });
+        slotContainer.appendChild(btn);
+      });
+      submitBtn.disabled = false;
+    }
+
+    async function loadModalSlots() {
+      const docId = doctorEl.value;
+      const dateVal = dateEl.value;
+      if (!dateVal) return;
+
+      if (!docId) {
+        const defaultSlots = ["08:00", "08:30", "09:00", "09:30", "10:00", "10:30", "13:30", "14:00", "14:30", "15:00", "15:30", "16:00"];
+        renderModalSlots(defaultSlots);
+        slotHelp.textContent = 'Chọn khung giờ mới mong muốn:';
+        return;
+      }
+
+      slotHelp.textContent = 'Đang kiểm tra khung giờ trống...';
+      try {
+        const res = await fetch(`/api/slots?doctor_id=${docId}&date=${dateVal}&exclude_id=${activeApptId || ''}`);
+        const data = await res.json();
+        renderModalSlots(data.slots || []);
+        slotHelp.textContent = (data.slots && data.slots.length > 0)
+          ? `Có ${data.slots.length} khung giờ trống:`
+          : 'Bác sĩ đã kín lịch hoặc không trực ngày này.';
+      } catch (e) {
+        renderModalSlots([]);
+        slotHelp.textContent = 'Lỗi tải dữ liệu khung giờ.';
+      }
+    }
+
+    document.querySelectorAll('.js-open-reschedule').forEach(btn => {
+      btn.addEventListener('click', () => {
+        activeApptId = btn.dataset.id;
+        titleEl.textContent = `#${activeApptId} (${btn.dataset.pet})`;
+        form.action = `/appointments/${activeApptId}/reschedule`;
+        doctorEl.value = btn.dataset.doctor || '';
+        dateEl.value = btn.dataset.date >= todayIso ? btn.dataset.date : todayIso;
+        modal.classList.add('open');
+        modal.setAttribute('aria-hidden', 'false');
+        loadModalSlots();
+      });
+    });
+
+    doctorEl.addEventListener('change', loadModalSlots);
+    dateEl.addEventListener('change', loadModalSlots);
+    document.getElementById('closeRescheduleBtn').addEventListener('click', closeModal);
+    document.getElementById('cancelRescheduleModalBtn').addEventListener('click', closeModal);
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) closeModal();
+    });
+  });
+</script>
 {% endblock %}
