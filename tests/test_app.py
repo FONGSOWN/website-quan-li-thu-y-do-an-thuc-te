@@ -3,6 +3,7 @@ tests/test_app.py – Bộ kiểm thử cho PetCare Website
 Chạy: python -m pytest tests/ -v
 """
 import re
+import sqlite3
 from datetime import date, timedelta
 
 import pytest
@@ -64,6 +65,51 @@ def test_public_pages_return_200(client):
     for path in pages:
         r = client.get(path)
         assert r.status_code == 200, f"Trang {path} trả về {r.status_code}"
+
+
+def test_homepage_statistics_use_database_and_count_only_home_visits(client):
+    """Trang chủ hiển thị số liệu thật; CSS không được tính là một lượt truy cập."""
+    db_path = client.application.config["DATABASE"]
+    with sqlite3.connect(db_path) as database:
+        database.execute("""
+            INSERT INTO appointments(full_name, phone, pet_name, appointment_date, service, status)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """, ("Khách test", "0900000000", "Miu", today(), "Khám sức khỏe", "Đã hoàn thành"))
+
+    first_page = client.get("/")
+    assert first_page.status_code == 200
+    first_html = first_page.get_data(as_text=True)
+    assert re.search(r'data-target="1">1</strong>\s*<span>Lượt khám thành công</span>', first_html)
+    assert re.search(r'data-target="1">1</strong>\s*<span>Lượt truy cập</span>', first_html)
+    assert "Chưa có dữ liệu" in first_html
+
+    with sqlite3.connect(db_path) as database:
+        database.execute("UPDATE appointments SET status='Đã xác nhận' WHERE pet_name='Miu'")
+
+    client.get("/static/css/style.css")
+    second_page = client.get("/")
+    second_html = second_page.get_data(as_text=True)
+    assert re.search(r'data-target="0">0</strong>\s*<span>Lượt khám thành công</span>', second_html)
+    assert re.search(r'data-target="2">2</strong>\s*<span>Lượt truy cập</span>', second_html)
+
+    with sqlite3.connect(db_path) as database:
+        assert database.execute("SELECT value FROM site_statistics WHERE statistic_key='home_page_visits'").fetchone()[0] == 2
+
+
+def test_homepage_visit_count_persists_after_restart(tmp_path):
+    """Lượt truy cập phải còn nguyên sau khi Flask được khởi tạo lại."""
+    db_path = str(tmp_path / "homepage-statistics.db")
+    config = {"TESTING": True, "SECRET_KEY": "x", "DATABASE": db_path,
+              "ADMIN_USERNAME": "a", "ADMIN_PASSWORD": "b"}
+
+    app1 = create_app(config)
+    with app1.test_client() as first_client:
+        first_client.get("/")
+
+    app2 = create_app(config)
+    with app2.test_client() as second_client:
+        page = second_client.get("/")
+        assert re.search(r'data-target="2">2</strong>\s*<span>Lượt truy cập</span>', page.get_data(as_text=True))
 
 
 def test_admin_requires_login(client):

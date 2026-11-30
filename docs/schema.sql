@@ -136,6 +136,11 @@ CREATE TABLE IF NOT EXISTS messages (
     created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 
+CREATE TABLE IF NOT EXISTS site_statistics (
+    statistic_key TEXT PRIMARY KEY,
+    value INTEGER NOT NULL DEFAULT 0 CHECK(value >= 0)
+);
+
 CREATE UNIQUE INDEX IF NOT EXISTS uq_doctor_slot 
 ON appointments(doctor_id, appointment_date, time_slot) 
 WHERE doctor_id IS NOT NULL AND time_slot IS NOT NULL AND status <> 'Đã hủy';

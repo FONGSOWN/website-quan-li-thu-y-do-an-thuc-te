@@ -32,18 +32,18 @@
       <!-- Live Counters in Hero -->
       <div class="hero-metrics-bar">
         <div class="metric-item">
-          <strong class="counter" data-target="15000">15.000+</strong>
+          <strong class="counter" data-target="{{ statistics.completed_appointments }}">{{ statistics.completed_appointments_display }}</strong>
           <span>Lượt khám thành công</span>
         </div>
         <div class="metric-divider"></div>
         <div class="metric-item">
-          <strong class="counter" data-target="99">99.2%</strong>
+          <strong{% if statistics.satisfaction_rate is not none %} class="counter" data-target="{{ statistics.satisfaction_rate }}"{% endif %}>{{ statistics.satisfaction_rate_display }}</strong>
           <span>Chủ nuôi hài lòng</span>
         </div>
         <div class="metric-divider"></div>
         <div class="metric-item">
-          <strong class="counter" data-target="24">24/7</strong>
-          <span>Cấp cứu sẵn sàng</span>
+          <strong class="counter" data-target="{{ statistics.home_visits }}">{{ statistics.home_visits_display }}</strong>
+          <span>Lượt truy cập</span>
         </div>
       </div>
     </div>

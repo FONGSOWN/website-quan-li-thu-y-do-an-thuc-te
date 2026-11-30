@@ -41,6 +41,8 @@ DEFAULT_SERVICES = (
     ("Phẫu thuật ngoại khoa", 850000),
     ("Chẩn đoán hình ảnh (Siêu âm/X-quang)", 250000)
 )
+COMPLETED_APPOINTMENT_STATUSES = ("Đã hoàn thành", "completed", "hoàn thành")
+HOME_VISITS_STATISTIC_KEY = "home_page_visits"
 
 DEFAULT_DOCTORS_DATA = [
     {
@@ -160,6 +162,7 @@ def create_app(test_config=None):
             CREATE TABLE IF NOT EXISTS medical_records (id INTEGER PRIMARY KEY AUTOINCREMENT, appointment_id INTEGER NOT NULL UNIQUE REFERENCES appointments(id) ON DELETE CASCADE, pet_id INTEGER NOT NULL REFERENCES pets(id), doctor_id INTEGER NOT NULL REFERENCES users(id), weight REAL, temperature REAL, heart_rate INTEGER, symptoms TEXT NOT NULL DEFAULT '', diagnosis TEXT NOT NULL DEFAULT '', prescription TEXT NOT NULL DEFAULT '', attachment_path TEXT, examined_at TEXT NOT NULL DEFAULT (datetime('now','localtime')), follow_up_date TEXT);
             CREATE TABLE IF NOT EXISTS invoices (id INTEGER PRIMARY KEY AUTOINCREMENT, appointment_id INTEGER NOT NULL UNIQUE REFERENCES appointments(id), customer_id INTEGER REFERENCES customers(id), examination_fee INTEGER NOT NULL DEFAULT 0, medicine_fee INTEGER NOT NULL DEFAULT 0, surcharge_fee INTEGER NOT NULL DEFAULT 0, total_amount INTEGER NOT NULL DEFAULT 0, payment_method TEXT NOT NULL CHECK(payment_method IN ('Tiền mặt','Chuyển khoản')), status TEXT NOT NULL DEFAULT 'Đã thanh toán', paid_at TEXT NOT NULL DEFAULT (datetime('now','localtime')));
             CREATE TABLE IF NOT EXISTS invoice_items (id INTEGER PRIMARY KEY AUTOINCREMENT, invoice_id INTEGER NOT NULL REFERENCES invoices(id) ON DELETE CASCADE, description TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount >= 0));
+            CREATE TABLE IF NOT EXISTS site_statistics (statistic_key TEXT PRIMARY KEY, value INTEGER NOT NULL DEFAULT 0 CHECK(value >= 0));
         """)
 
         # Nâng cấp các trường cho appointments
@@ -191,6 +194,10 @@ def create_app(test_config=None):
             CREATE INDEX IF NOT EXISTS idx_appointment_customer ON appointments(customer_id);
             CREATE INDEX IF NOT EXISTS idx_notification_user ON notifications(user_id,is_read);
         """)
+        database.execute(
+            "INSERT OR IGNORE INTO site_statistics(statistic_key, value) VALUES (?, 0)",
+            (HOME_VISITS_STATISTIC_KEY,),
+        )
 
         # Khởi tạo dịch vụ
         for name, price in DEFAULT_SERVICES:
@@ -393,12 +400,77 @@ def create_app(test_config=None):
             })
         return result
 
+    def format_statistic_number(value):
+        """Định dạng số nguyên theo cách hiển thị tiếng Việt."""
+        return f"{value:,}".replace(",", ".")
+
+    def increment_home_visit_count():
+        """Tăng lượt xem trang chủ bằng một giao dịch SQLite nguyên tử."""
+        database = get_db()
+        try:
+            database.execute("BEGIN IMMEDIATE")
+            database.execute(
+                "UPDATE site_statistics SET value = value + 1 WHERE statistic_key=?",
+                (HOME_VISITS_STATISTIC_KEY,),
+            )
+            visits = database.execute(
+                "SELECT value FROM site_statistics WHERE statistic_key=?",
+                (HOME_VISITS_STATISTIC_KEY,),
+            ).fetchone()["value"]
+            database.commit()
+            return visits
+        except Exception:
+            database.rollback()
+            raise
+
+    def get_homepage_statistics(home_visits):
+        """Lấy số liệu trang chủ từ SQLite, không đưa SQL vào template."""
+        database = get_db()
+        placeholders = ", ".join("?" for _ in COMPLETED_APPOINTMENT_STATUSES)
+        completed_appointments = database.execute(
+            f"SELECT COUNT(*) FROM appointments WHERE status IN ({placeholders})",
+            COMPLETED_APPOINTMENT_STATUSES,
+        ).fetchone()[0]
+
+        satisfaction_rate = None
+        # Chỉ tính khi database thực sự có bảng đánh giá và cột điểm hợp lệ.
+        for table_name in ("reviews", "ratings"):
+            table_exists = database.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                (table_name,),
+            ).fetchone()
+            if not table_exists:
+                continue
+            columns = {column["name"] for column in database.execute(f"PRAGMA table_info({table_name})")}
+            rating_column = next((name for name in ("rating", "rating_score", "score") if name in columns), None)
+            if not rating_column:
+                continue
+            rating_summary = database.execute(
+                f"SELECT COUNT(*) AS total, "
+                f"SUM(CASE WHEN {rating_column} >= 4 THEN 1 ELSE 0 END) AS satisfied "
+                f"FROM {table_name}"
+            ).fetchone()
+            if rating_summary["total"]:
+                satisfaction_rate = round(rating_summary["satisfied"] * 100 / rating_summary["total"], 1)
+            break
+
+        return {
+            "completed_appointments": completed_appointments,
+            "completed_appointments_display": format_statistic_number(completed_appointments),
+            "satisfaction_rate": satisfaction_rate,
+            "satisfaction_rate_display": "Chưa có dữ liệu" if satisfaction_rate is None else f"{satisfaction_rate:.1f}%",
+            "home_visits": home_visits,
+            "home_visits_display": format_statistic_number(home_visits),
+        }
+
     # ── TRANG CÔNG KHAI ──────────────────────────────────────────────────
     @app.get("/")
     def index():
+        home_visits = increment_home_visit_count()
         doctors = doctor_profiles()
         service_list = get_db().execute("SELECT * FROM services WHERE is_active=1 LIMIT 6").fetchall()
-        return render_template("index.html", doctors=doctors, services=service_list)
+        statistics = get_homepage_statistics(home_visits)
+        return render_template("index.html", doctors=doctors, services=service_list, statistics=statistics)
 
     @app.get("/gioi-thieu")
     def about():
